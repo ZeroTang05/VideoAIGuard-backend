@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import express from 'express';
 import http from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { app, initDb } from './index';
+import { app, initDb, parseTrustProxy } from './index';
 import { RATE_LIMITS } from './rateLimit';
 import { closeDb, kvPut, saveCommentVerdict } from './db';
 import { importLegacySharedAuthors } from './migrate-comment-blocklist';
@@ -332,5 +332,34 @@ describe('自建缓存服务 API', () => {
     const res = await request(appWithDb).get('/api/unknown');
     expect(res.status).toBe(404);
     expect(res.body.success).toBe(false);
+  });
+});
+
+describe('CACHE_TRUST_PROXY 解析与 Express 信任行为', () => {
+  it('正确解析网段列表、反代跳数与布尔值', () => {
+    expect(parseTrustProxy(undefined)).toBeUndefined();
+    expect(parseTrustProxy('   ')).toBeUndefined();
+    expect(parseTrustProxy('true')).toBe(true);
+    expect(parseTrustProxy('false')).toBe(false);
+    expect(parseTrustProxy('1')).toBe(1);
+    expect(parseTrustProxy('loopback, uniquelocal')).toBe('loopback, uniquelocal');
+  });
+
+  it('loopback, uniquelocal 信任本机与 Docker 网桥反代并拒绝公网伪造头', () => {
+    const proxyApp = express();
+    proxyApp.set('trust proxy', parseTrustProxy('loopback, uniquelocal'));
+    const trustFn = proxyApp.get('trust proxy fn') as (addr: string, i: number) => boolean;
+    expect(trustFn('127.0.0.1', 0)).toBe(true);
+    expect(trustFn('172.17.0.1', 0)).toBe(true);
+    expect(trustFn('172.18.0.1', 0)).toBe(true);
+    expect(trustFn('10.0.0.2', 0)).toBe(true);
+    expect(trustFn('203.0.113.5', 0)).toBe(false);
+
+    // 数字跳数字符串转为 number 后可被 Express 正常编译，不会抛出无效 IP 错误
+    const hopApp = express();
+    hopApp.set('trust proxy', parseTrustProxy('1'));
+    const hopFn = hopApp.get('trust proxy fn') as (addr: string, i: number) => boolean;
+    expect(hopFn('203.0.113.5', 0)).toBe(true);
+    expect(hopFn('203.0.113.5', 1)).toBe(false);
   });
 });

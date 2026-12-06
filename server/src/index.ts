@@ -32,8 +32,20 @@ const app = express();
 const PORT = Number(process.env.PORT) || 8787;
 const BIND_ADDRESS = process.env.CACHE_BIND_ADDRESS || undefined;
 
+/** 解析 CACHE_TRUST_PROXY 环境变量，兼容网段列表（如 loopback, uniquelocal）、反代跳数（如 1）与布尔值。 */
+function parseTrustProxy(raw?: string): string | number | boolean | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  return trimmed;
+}
+
 // 只信任运维明确配置的反代地址。反代必须覆盖客户端提交的代理头。
-if (process.env.CACHE_TRUST_PROXY) app.set('trust proxy', process.env.CACHE_TRUST_PROXY);
+const trustProxy = parseTrustProxy(process.env.CACHE_TRUST_PROXY);
+if (trustProxy !== undefined) app.set('trust proxy', trustProxy);
 app.disable('x-powered-by');
 app.use(['/auth', '/api'], (req, res, next) => {
   if (process.env.NODE_ENV === 'production' && !req.secure) return apiError(res, 426, '共享服务需要 HTTPS');
@@ -288,4 +300,4 @@ if (require.main === module) {
   });
 }
 
-export { app, initDb };
+export { app, initDb, parseTrustProxy };

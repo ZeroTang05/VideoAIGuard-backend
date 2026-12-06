@@ -11,6 +11,7 @@ services:
       PORT: ${PORT:-8787}
       CACHE_BIND_ADDRESS: 0.0.0.0
       DB_PATH: /data/cache.lmdb
+      CACHE_TRUST_PROXY: ${CACHE_TRUST_PROXY:-loopback, uniquelocal}
     ports:
       - "${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8787}:${PORT:-8787}"
     volumes:

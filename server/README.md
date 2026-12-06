@@ -1,6 +1,6 @@
-# VideoAdGuard 共享缓存后端服务（自建 / 社区众包部署指南）
+# VideoAIGuard 共享缓存后端服务（自建 / 社区众包部署指南）
 
-本服务是 VideoAdGuard 的独立后端网关，负责为浏览器扩展提供社区共享缓存与反馈同步，无外部数据库依赖（内置高性能嵌入式 LMDB 存储）。社区成员只需一台低配 VPS（1 核 512 MB 内存即可）即可快速搭建一个独立的共享节点，并在扩展设置中自由切换接入。
+本服务是 VideoAIGuard 的独立后端网关，负责为浏览器扩展提供社区共享缓存与反馈同步，无外部数据库依赖（内置高性能嵌入式 LMDB 存储）。社区成员只需一台低配 VPS（1 核 512 MB 内存即可）即可快速搭建一个独立的共享节点，并在扩展设置中自由切换接入。
 
 ## 核心能力
 
@@ -25,7 +25,7 @@ cp .env.example .env
 
 编辑 `.env` 按需修改：
 - **自定义端口**：修改 `HOST_PORT`（默认 `8787`），例如改为 `HOST_PORT=9876`。
-- **反代信任地址**：反代在同一宿主机时保留 `CACHE_TRUST_PROXY=loopback`；反代在独立 Docker 容器网段时填网段（例如 `172.16.0.0/12`）。
+- **反代信任地址**：默认 `CACHE_TRUST_PROXY=loopback, uniquelocal`，同时覆盖宿主机直连反代和 Docker 容器网桥/内网反代，确保识别 `X-Forwarded-Proto: https` 与客户端真实 IP；也可按需设为精确跳数（如 `1`）或具体反代网段（如 `172.16.0.0/12`）。
 - **AI 评论服务端复核（可选）**：填写 `MINIMAX_BASE_URL`、`MINIMAX_API_KEY`、`MINIMAX_MODEL`（不填则仅关闭评论共享复核，广告与文案缓存不受影响）。
 
 ### 2. 启动并检查健康状态
@@ -85,7 +85,7 @@ location ^~ / {
 
 ## 在扩展中切换到自建节点
 
-1. 点击浏览器工具栏的 VideoAdGuard 图标打开设置弹窗。
+1. 点击浏览器工具栏的 VideoAIGuard 图标打开设置弹窗。
 2. 滚动到底部的 **「共享后端」** 卡片，填写你的节点地址（支持标准 HTTPS 域名与自定义端口，如 `https://vag-api.example.com` 或 `https://vag-api.example.com:8443`；本机开发调试可填 `http://127.0.0.1:8787`）。
 3. 点击 **「测试连接」**，提示「共享后端连接正常」后即自动生效，扩展会在首次请求时自动向新节点注册安装公钥。点击 **「恢复默认」** 可随时切回官方节点。
 
@@ -100,7 +100,7 @@ location ^~ / {
 | `HOST_BIND_ADDRESS` | `127.0.0.1` | 仅 `docker-compose.yml` 使用，宿主机绑定网卡 |
 | `HOST_PORT` | `8787` | 仅 `docker-compose.yml` 使用，宿主机对外映射端口 |
 | `DB_PATH` | `./data/cache.lmdb` | LMDB 数据目录（Docker 内固定为 `/data/cache.lmdb`） |
-| `CACHE_TRUST_PROXY` | — | 可信反向代理地址或网段（如 `loopback`） |
+| `CACHE_TRUST_PROXY` | Docker 默认 `loopback, uniquelocal` | 可信反向代理地址、网段列表或跳数（如 `loopback, uniquelocal`、`1`、`172.16.0.0/12`） |
 | `CACHE_WORKER_ORIGIN` | `https://videoadguard-api.0100320.xyz` | 历史归档回源 HTTPS 地址 |
 | `MINIMAX_BASE_URL` | — | AI 评论复核的 Anthropic 兼容基础地址（如 `https://api.minimaxi.com/anthropic`） |
 | `MINIMAX_API_KEY` | — | AI 评论复核 API 密钥（仅保存在服务端） |

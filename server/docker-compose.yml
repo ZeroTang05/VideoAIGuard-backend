@@ -1,0 +1,23 @@
+services:
+  videoadguard-cache:
+    build: .
+    image: videoadguard-cache:latest
+    container_name: videoadguard-cache
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: ${PORT:-8787}
+      CACHE_BIND_ADDRESS: 0.0.0.0
+      DB_PATH: /data/cache.lmdb
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${HOST_PORT:-8787}:${PORT:-8787}"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 8787) + '/').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

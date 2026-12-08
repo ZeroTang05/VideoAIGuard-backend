@@ -1,6 +1,6 @@
 /**
- * VideoAdGuard 自建缓存服务：提供共享缓存及人工文案标注。
- * 扩展的所有共享请求从这里鉴权，旧 Worker 缓存只通过归档读取入口访问。
+ * VideoAIGuard 自建缓存服务：提供共享缓存及人工文案标注。
+ * 扩展的所有共享请求从这里鉴权并直接读写本地 LMDB。
  *
  * 路由：
  *   GET  /api/cache/:bvid    - 查询广告缓存（仅返回 accurate 记录）
@@ -249,36 +249,6 @@ app.post('/api/batch', (req, res) => {
   }
 
   res.json({ success: true, data });
-});
-
-/** 通过公共 Worker 读取历史缓存，客户端请求仍由网关验签和限流。 */
-app.use('/api/archive', async (req, res) => {
-  const get = req.method === 'GET' && /^\/(?:cache|ai-script)\/BV1[0-9A-Za-z]{8,20}$/.test(req.path);
-  const batch = req.method === 'POST' && req.path === '/batch';
-  if (!get && !batch) return apiError(res, 404, '未找到归档接口');
-  const url = new URL(`/api${req.path}`, process.env.CACHE_WORKER_ORIGIN || 'https://videoadguard-api.0100320.xyz');
-  if (url.protocol !== 'https:') return apiError(res, 503, '归档服务需要 HTTPS');
-  if (get && req.query.parts === '1') url.searchParams.set('parts', '1');
-  if (batch) {
-    const ids: unknown = req.body?.bvids;
-    if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_BATCH_BVIDS || ids.some(id => !isValidBvid(id))) {
-      return apiError(res, 400, '无效的批量查询');
-    }
-  }
-  try {
-    const body = batch ? JSON.stringify({ bvids: req.body.bvids }) : '';
-    const response = await fetch(url, {
-      method: req.method,
-      headers: { 'Content-Type': 'application/json' },
-      body: batch ? body : undefined,
-      redirect: 'error',
-      signal: AbortSignal.timeout(3_000),
-    });
-    res.status(response.status).json(await response.json());
-  } catch (error) {
-    console.warn('归档读取失败', error instanceof Error ? error.message : '未知错误');
-    apiError(res, 502, '归档读取暂不可用');
-  }
 });
 
 // 404 兜底

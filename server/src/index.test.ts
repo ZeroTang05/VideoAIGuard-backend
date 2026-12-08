@@ -124,21 +124,10 @@ describe('自建缓存服务 API', () => {
     expect((await http(appWithDb).post('/auth/register').set('X-VAG-Client', '1').send(registration)).status).toBe(401);
   });
 
-  it('未配置内部令牌时仍可读取真实 Worker 历史缓存', async () => {
-    const response = await request(appWithDb).get(`/api/archive/cache/${adBody.bvid}?parts=1`);
-    expect(response.status).toBe(200);
-    expect(response.body.success).toBe(true);
-    if (response.body.exists) expect(response.body.data.bvid).toBe(adBody.bvid);
-  }, 15_000);
-
-  it('归档批量查询读取真实 Worker，并拒绝评论和写入代理', async () => {
-    const response = await request(appWithDb).post('/api/archive/batch').send({ bvids: [adBody.bvid] });
-    expect(response.status).toBe(200);
-    expect(response.body.success).toBe(true);
-    expect(response.body.data).toHaveProperty(adBody.bvid);
-    expect((await request(appWithDb).get('/api/archive/ai-comment-blocklist')).status).toBe(404);
-    expect((await request(appWithDb).post('/api/archive/cache').send(adBody)).status).toBe(404);
-  }, 15_000);
+  it('已移除归档代理接口，访问 /api/archive/* 返回 404', async () => {
+    expect((await request(appWithDb).get(`/api/archive/cache/${adBody.bvid}?parts=1`)).status).toBe(404);
+    expect((await request(appWithDb).post('/api/archive/batch').send({ bvids: [adBody.bvid] })).status).toBe(404);
+  });
 
   it('共享名单包含导入的旧作者和新复核作者，新增举报须提交完整评论', async () => {
     const path = '/api/ai-comment-blocklist';

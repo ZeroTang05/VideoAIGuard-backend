@@ -4,8 +4,7 @@
 
 ## 核心能力
 
-- **广告与 AI 文案共享缓存**：按分 P 存储广告区间、AI 感评分与人工文案标注，支持首页视频卡片 30 条合批查询。
-- **历史归档自动回源**：本机查不到旧记录时，自动向 `CACHE_WORKER_ORIGIN`（默认公共归档）回源读取，新写入保留在本地 LMDB。
+- **广告与 AI 文案共享缓存**：按分 P 存储广告区间、AI 感评分与人工文案标注，支持首页视频卡片 30 条合批查询，全部读写直接落在本地 LMDB。
 - **AI 评论核验与复核（可选）**：收到举报后独立向 B 站核对作者 UID、昵称、账号 LV 等级与评论原文，交由配置的复核模型判定后发布共享黑名单。未配置复核模型密钥时，广告与 AI 文案缓存仍完全正常使用。
 - **安装签名鉴权与多维限流**：扩展本地生成不可导出的 ECDSA P-256 密钥对并自动向 `/auth/register` 注册公钥，所有 `/api/*` 请求携带时间戳、一次性随机数与请求体 SHA-256 摘要签名，并按 IP、安装 ID、接口与全局总量限流。
 
@@ -101,7 +100,6 @@ location ^~ / {
 | `HOST_PORT` | `8787` | 仅 `docker-compose.yml` 使用，宿主机对外映射端口 |
 | `DB_PATH` | `./data/cache.lmdb` | LMDB 数据目录（Docker 内固定为 `/data/cache.lmdb`） |
 | `CACHE_TRUST_PROXY` | Docker 默认 `loopback, uniquelocal` | 可信反向代理地址、网段列表或跳数（如 `loopback, uniquelocal`、`1`、`172.16.0.0/12`） |
-| `CACHE_WORKER_ORIGIN` | `https://videoadguard-api.0100320.xyz` | 历史归档回源 HTTPS 地址 |
 | `MINIMAX_BASE_URL` | — | AI 评论复核的 Anthropic 兼容基础地址（如 `https://api.minimaxi.com/anthropic`） |
 | `MINIMAX_API_KEY` | — | AI 评论复核 API 密钥（仅保存在服务端） |
 | `MINIMAX_MODEL` | — | AI 评论复核模型名（如 `MiniMax-M3.1-Flash`） |
@@ -122,7 +120,6 @@ location ^~ / {
 | `POST` | `/api/ai-script-label/part` | 保存当前分 P 的人工文案标注 |
 | `GET` / `POST` | `/api/ai-comment-blocklist` | 下载共享屏蔽 UID 名单；提交 `{ aid, replyId, uid, text, rootId? }` 申请服务端核验复核 |
 | `POST` | `/api/batch` | 批量查询视频标签（每次最多 30 个 BV 号） |
-| `GET` / `POST` | `/api/archive/…` | 代理查询历史 Cloudflare Worker 归档 |
 
 ---
 

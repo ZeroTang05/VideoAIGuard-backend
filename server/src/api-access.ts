@@ -98,7 +98,7 @@ protectedApi.use(express.raw({ type: () => true, limit: MAX_BODY_SIZE, inflate: 
   }
 
   // 批量查询虽然用 POST 传参数，仍使用读取额度。
-  const read = req.method === 'GET' || req.path === '/batch' || req.path === '/archive/batch';
+  const read = req.method === 'GET' || req.path === '/batch';
   const operation = read ? 'read' : 'write';
   const windowMs = read ? 10_000 : 60_000;
   if (!consumeApiNonce(id, time, nonce, now)) return apiError(res, 409, '请求已处理');

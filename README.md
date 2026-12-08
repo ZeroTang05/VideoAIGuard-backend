@@ -6,8 +6,8 @@
 
 | 目录 | 说明 |
 | :--- | :--- |
-| [`server/`](./server/README.md) | **自建共享网关（主服务，推荐社区部署）**。基于 Node.js + Express 5 + LMDB，提供 ECDSA P-256 安装签名鉴权、按分 P 的广告区间与 AI 文案共享缓存、AI 评论 B 站原文核验与模型复核，以及历史归档回源。 |
-| [`worker/`](./worker/README.md) | **Cloudflare Worker 历史归档**。基于 Cloudflare Workers + KV，为旧版扩展保留兼容接口，并作为历史缓存只读归档源。 |
+| [`server/`](./server/README.md) | **自建共享网关（主服务，推荐社区部署）**。基于 Node.js + Express 5 + LMDB，提供 ECDSA P-256 安装签名鉴权、按分 P 的共享缓存与 AI 评论 B 站原文核验及模型复核，完全独立运行。 |
+| [`worker/`](./worker/README.md) | **Cloudflare Worker 独立后端**。基于 Cloudflare Workers + KV，作为独立部署版本保留，与 `server/` 互不依赖。 |
 
 ## 快速部署一个共享节点（Docker Compose）
 

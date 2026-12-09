@@ -1,16 +1,27 @@
-/** 使用 MiniMax 的 Anthropic 兼容接口复核评论（含正文、昵称与账号 LV 等级），只返回二元判定结果。 */
+/** 使用 MiniMax 的 Anthropic 兼容接口按分类复核评论（含正文、昵称、签名、外链、等级与粉丝数）。 */
 import Anthropic from '@anthropic-ai/sdk';
 import {
   SYSTEM_PROMPT,
   buildReviewPayload,
+  getSystemPromptForCategory,
   isLlmReviewConfigured,
   parseReviewVerdict,
   validateModelConfig,
+  type CommentBlockCategory,
   type CommentReviewModelConfig,
   type VerifiedComment,
 } from './comment-review-core';
 
-export { buildReviewPayload, isLlmReviewConfigured, parseReviewVerdict, type CommentReviewModelConfig, type VerifiedComment };
+export {
+  SYSTEM_PROMPT,
+  buildReviewPayload,
+  getSystemPromptForCategory,
+  isLlmReviewConfigured,
+  parseReviewVerdict,
+  type CommentBlockCategory,
+  type CommentReviewModelConfig,
+  type VerifiedComment,
+};
 
 /** 读取服务端环境变量中的评论复核模型配置。 */
 export function getEnvReviewModelConfig(): CommentReviewModelConfig {
@@ -22,7 +33,10 @@ export function getEnvReviewModelConfig(): CommentReviewModelConfig {
   };
 }
 
-export async function reviewComment(comment: VerifiedComment): Promise<boolean> {
+export async function reviewComment(
+  comment: VerifiedComment,
+  category: CommentBlockCategory = 'ai',
+): Promise<boolean> {
   const { baseUrl, apiKey, model, effort } = validateModelConfig(getEnvReviewModelConfig());
   const client = new Anthropic({
     apiKey,
@@ -33,8 +47,8 @@ export async function reviewComment(comment: VerifiedComment): Promise<boolean> 
   const params: Record<string, unknown> = {
     model,
     max_tokens: 4096,
-    system: SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: buildReviewPayload(comment) }],
+    system: getSystemPromptForCategory(category),
+    messages: [{ role: 'user', content: buildReviewPayload(comment, category) }],
   };
   if (effort) {
     params.thinking = { type: 'adaptive' };

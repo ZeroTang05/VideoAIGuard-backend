@@ -14,7 +14,7 @@
  */
 
 import express from 'express';
-import { AI_SCRIPT_KV_PREFIX, kvGet, kvPut, initDb, listSharedAiCommentUids } from './db';
+import { AI_SCRIPT_KV_PREFIX, kvGet, kvPut, initDb, listSharedAiCommentEntries } from './db';
 import { apiError, enrollment, protectedApi } from './api-access';
 import { postCommentReview } from './comment-review';
 import { maybeCleanupRateLimit, checkRateLimit, RATE_LIMITS } from './rateLimit';
@@ -187,13 +187,14 @@ app.post(['/api/ai-script-label', '/api/ai-script-label/part'], (req, res) => {
   res.json({ success: true, data: { bvid, cid, isAiScript } });
 });
 
-// 客户端下载已发布的共享名单。
+// 客户端下载已发布的共享名单（同时返回 uids 兼容旧版客户端与带分类的 entries）。
 app.get('/api/ai-comment-blocklist', (req, res) => {
   maybeCleanupRateLimit();
   if (!checkRateLimit(`ai-comment:get:${req.ip}`, RATE_LIMITS.getAiCommentBlocklist)) {
     return errorResponse(res, '请求过于频繁', 429);
   }
-  res.json({ success: true, data: { uids: listSharedAiCommentUids() } });
+  const entries = listSharedAiCommentEntries();
+  res.json({ success: true, data: { uids: entries.map(entry => entry.uid), entries } });
 });
 
 app.post('/api/ai-comment-blocklist', async (req, res) => {

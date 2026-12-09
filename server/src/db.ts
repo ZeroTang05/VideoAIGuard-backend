@@ -2,6 +2,11 @@
 
 import { open, type RootDatabase } from 'lmdb';
 import { join } from 'node:path';
+import {
+  parseStoredCommentCategory,
+  type CommentBlockCategory,
+  type SharedCommentEntry,
+} from './comment-review-core';
 
 const DB_PATH = process.env.DB_PATH || join(process.cwd(), 'data', 'cache.lmdb');
 
@@ -66,23 +71,24 @@ export function consumeApiNonce(id: string, timestamp: number, nonce: string, no
   });
 }
 
-/** 判断作者是否已进入共享 AI 评论名单。 */
+/** 判断作者是否已进入共享屏蔽名单。 */
 export function isSharedAiCommentUid(uid: string): boolean {
   return kvGet(AI_COMMENT_SHARED_PREFIX + uid) !== null;
 }
 
-/** 直接将作者发布到共享 AI 评论名单。 */
-export function publishSharedAiCommentUid(uid: string, source = '1'): void {
+/** 直接将作者发布到共享屏蔽名单。 */
+export function publishSharedAiCommentUid(uid: string, source = 'llm:ai'): void {
   kvPut(AI_COMMENT_SHARED_PREFIX + uid, source);
 }
 
 /**
- * 原子记录独立举报人；同一作者累计达到 threshold 名不同用户举报时自动发布至共享名单。
+ * 原子记录独立举报人；同一作者累计达到 threshold 名不同用户举报时自动发布至共享名单并记录分类。
  */
 export function recordCommentReporter(
   uid: string,
   reporterId: string,
   threshold = 2,
+  category: CommentBlockCategory = 'ai',
 ): { reporters: number; published: boolean } {
   const store = getDb();
   return store.transactionSync(() => {
@@ -103,18 +109,23 @@ export function recordCommentReporter(
     }
     const published = list.length >= threshold;
     if (published && store.get(AI_COMMENT_SHARED_PREFIX + uid) === undefined) {
-      store.putSync(AI_COMMENT_SHARED_PREFIX + uid, 'quorum');
+      store.putSync(AI_COMMENT_SHARED_PREFIX + uid, `quorum:${category}`);
     }
     return { reporters: list.length, published };
   });
 }
 
-/** 保存新增举报的复核判定，通过时在同一事务内发布作者。 */
-export function saveCommentVerdict(key: string, uid: string, approved: boolean): void {
+/** 保存新增举报的复核判定，通过时在同一事务内发布作者并记录屏蔽分类。 */
+export function saveCommentVerdict(
+  key: string,
+  uid: string,
+  approved: boolean,
+  category: CommentBlockCategory = 'ai',
+): void {
   const store = getDb();
   store.transactionSync(() => {
     store.putSync(AI_COMMENT_VERDICT_PREFIX + key, approved ? '1' : '0');
-    if (approved) store.putSync(AI_COMMENT_SHARED_PREFIX + uid, '1');
+    if (approved) store.putSync(AI_COMMENT_SHARED_PREFIX + uid, `llm:${category}`);
   });
 }
 
@@ -123,10 +134,21 @@ export function readCommentVerdict(key: string): boolean | undefined {
   return value === null ? undefined : value === '1';
 }
 
-/** 读取已发布的共享作者，包括导入的旧名单和新复核通过的记录。 */
+/** 读取已发布的共享屏蔽作者及对应分类。 */
+export function listSharedAiCommentEntries(): SharedCommentEntry[] {
+  const entries: SharedCommentEntry[] = [];
+  for (const { key, value } of getDb().getRange({ start: AI_COMMENT_SHARED_PREFIX, end: 'comment-ai-reviewed;' })) {
+    entries.push({
+      uid: key.slice(AI_COMMENT_SHARED_PREFIX.length),
+      category: parseStoredCommentCategory(value),
+    });
+  }
+  return entries;
+}
+
+/** 读取已发布的共享作者 UID 列表（兼容旧客户端）。 */
 export function listSharedAiCommentUids(): string[] {
-  const keys = getDb().getKeys({ start: AI_COMMENT_SHARED_PREFIX, end: 'comment-ai-reviewed;' });
-  return Array.from(keys, key => key.slice(AI_COMMENT_SHARED_PREFIX.length));
+  return listSharedAiCommentEntries().map(entry => entry.uid);
 }
 
 /** 测试用：关闭连接。 */

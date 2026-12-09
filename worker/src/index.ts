@@ -9,9 +9,12 @@ import {
   fetchVerifiedBilibiliComment,
   isLlmReviewConfigured,
   parseCommentReport,
+  parseStoredCommentCategory,
   reviewCommentWithFetch,
   sha256Hex,
+  type CommentBlockCategory,
   type CommentReviewStore,
+  type SharedCommentEntry,
 } from '../../server/src/comment-review-core';
 
 export interface Env {
@@ -46,16 +49,21 @@ export function errorResponse(message: string, status = 400): Response {
   return jsonResponse({ success: false, error: message }, status);
 }
 
-/** 基于 Cloudflare KV 构造评论复核存储适配器。 */
+/** 基于 Cloudflare KV 构造评论复核存储适配器（通过 metadata 记录分类，免额外读配额）。 */
 export function createKvCommentStore(kv: KVNamespace): CommentReviewStore {
   return {
     async isShared(uid: string): Promise<boolean> {
       return (await kv.get(AI_COMMENT_SHARED_PREFIX + uid)) !== null;
     },
-    async publishUid(uid: string, source: string): Promise<void> {
-      await kv.put(AI_COMMENT_SHARED_PREFIX + uid, source);
+    async publishUid(uid: string, source: string, category: CommentBlockCategory = 'ai'): Promise<void> {
+      await kv.put(AI_COMMENT_SHARED_PREFIX + uid, source, { metadata: { category } });
     },
-    async recordReporter(uid: string, reporterId: string, threshold: number): Promise<{ reporters: number; published: boolean }> {
+    async recordReporter(
+      uid: string,
+      reporterId: string,
+      threshold: number,
+      category: CommentBlockCategory = 'ai',
+    ): Promise<{ reporters: number; published: boolean }> {
       const key = AI_COMMENT_REPORTERS_PREFIX + uid;
       const raw = await kv.get(key);
       let list: string[] = [];
@@ -73,7 +81,7 @@ export function createKvCommentStore(kv: KVNamespace): CommentReviewStore {
       }
       const published = list.length >= threshold;
       if (published && (await kv.get(AI_COMMENT_SHARED_PREFIX + uid)) === null) {
-        await kv.put(AI_COMMENT_SHARED_PREFIX + uid, 'quorum');
+        await kv.put(AI_COMMENT_SHARED_PREFIX + uid, `quorum:${category}`, { metadata: { category } });
       }
       return { reporters: list.length, published };
     },
@@ -81,25 +89,40 @@ export function createKvCommentStore(kv: KVNamespace): CommentReviewStore {
       const value = await kv.get(AI_COMMENT_VERDICT_PREFIX + key);
       return value === null ? undefined : value === '1';
     },
-    async saveVerdict(key: string, uid: string, approved: boolean): Promise<void> {
+    async saveVerdict(
+      key: string,
+      uid: string,
+      approved: boolean,
+      category: CommentBlockCategory = 'ai',
+    ): Promise<void> {
       await kv.put(AI_COMMENT_VERDICT_PREFIX + key, approved ? '1' : '0');
-      if (approved) await kv.put(AI_COMMENT_SHARED_PREFIX + uid, '1');
+      if (approved) {
+        await kv.put(AI_COMMENT_SHARED_PREFIX + uid, `llm:${category}`, { metadata: { category } });
+      }
     },
   };
 }
 
-/** 分页枚举 KV 中所有已发布的共享 AI 评论作者 UID。 */
-export async function listKvSharedAiCommentUids(kv: KVNamespace): Promise<string[]> {
-  const uids: string[] = [];
+/** 分页枚举 KV 中所有已发布的共享屏蔽作者及分类。 */
+export async function listKvSharedAiCommentEntries(kv: KVNamespace): Promise<SharedCommentEntry[]> {
+  const entries: SharedCommentEntry[] = [];
   let cursor: string | undefined;
   do {
-    const page = await kv.list({ prefix: AI_COMMENT_SHARED_PREFIX, cursor });
+    const page = await kv.list<{ category?: string }>({ prefix: AI_COMMENT_SHARED_PREFIX, cursor });
     for (const item of page.keys) {
-      uids.push(item.name.slice(AI_COMMENT_SHARED_PREFIX.length));
+      entries.push({
+        uid: item.name.slice(AI_COMMENT_SHARED_PREFIX.length),
+        category: parseStoredCommentCategory(item.metadata?.category),
+      });
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
-  return uids;
+  return entries;
+}
+
+/** 分页枚举 KV 中所有已发布的共享 AI 评论作者 UID。 */
+export async function listKvSharedAiCommentUids(kv: KVNamespace): Promise<string[]> {
+  return (await listKvSharedAiCommentEntries(kv)).map(entry => entry.uid);
 }
 
 /** 提取独立举报人标识：优先使用扩展安装 UUID，缺失时回退为请求 IP 哈希。 */
@@ -130,11 +153,11 @@ export default {
 
     // GET /api/ai-comment-blocklist
     if (request.method === 'GET' && url.pathname === '/api/ai-comment-blocklist') {
-      const uids = await listKvSharedAiCommentUids(env.VIDEO_AD_GUARD_KV);
-      return jsonResponse({ success: true, data: { uids } });
+      const entries = await listKvSharedAiCommentEntries(env.VIDEO_AD_GUARD_KV);
+      return jsonResponse({ success: true, data: { uids: entries.map(entry => entry.uid), entries } });
     }
 
-    // POST /api/ai-comment-blocklist（与 server/ 一致的双通道复核策略）
+    // POST /api/ai-comment-blocklist（与 server/ 一致的白名单保护 + 三分类双通道复核策略）
     if (request.method === 'POST' && url.pathname === '/api/ai-comment-blocklist') {
       let body: Record<string, unknown>;
       try {
@@ -143,11 +166,11 @@ export default {
         return errorResponse('请求体必须是 JSON', 400);
       }
       const report = parseCommentReport(body);
-      if (!report) return errorResponse('需要有效的视频编号、评论编号、作者 UID 和评论原文', 400);
+      if (!report) return errorResponse('需要有效的视频编号、评论编号、作者 UID、评论原文与合法分类', 400);
 
       const reporterId = await resolveReporterId(request);
       const digest = await sha256Hex(report.text);
-      const verdictKey = `${report.aid}:${report.replyId}:${report.uid}:${digest}`;
+      const verdictKey = `${report.category}:${report.aid}:${report.replyId}:${report.uid}:${digest}`;
       const modelConfig = {
         baseUrl: env.MINIMAX_BASE_URL,
         apiKey: env.MINIMAX_API_KEY,
@@ -163,14 +186,28 @@ export default {
           reporterId,
           verdictKey,
           verifyComment: (item) => fetchVerifiedBilibiliComment(item, env.BILIBILI_REVIEW_COOKIE),
-          reviewWithLlm: llmEnabled ? (comment) => reviewCommentWithFetch(comment, modelConfig) : undefined,
+          reviewWithLlm: llmEnabled
+            ? (comment, category) => reviewCommentWithFetch(comment, modelConfig, category)
+            : undefined,
         });
         if (result.status === 'unverified') return errorResponse('B 站未返回匹配的作者和评论原文', 422);
+        if (result.status === 'whitelisted') {
+          return jsonResponse({
+            success: true,
+            data: {
+              shared: false,
+              reason: 'whitelisted',
+              whitelistReason: result.whitelistReason,
+              category: result.category,
+            },
+          });
+        }
         return jsonResponse({
           success: true,
           data: {
             shared: result.shared,
             reason: result.reason,
+            category: result.category,
             reporters: result.reporters,
             threshold: result.threshold,
           },

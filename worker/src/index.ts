@@ -1,19 +1,38 @@
-/** Cloudflare 公共缓存接口，兼容旧插件的广告和 AI 文案读写。 */
+/** Cloudflare Worker 公共缓存与 AI 评论双通道复核接口，与 server/ 保持协议功能一致。 */
 import { AI_SCRIPT_LABEL_PREFIX, isValidCid, mergePartCache, type PartCache, readLabelCache, selectVideoRecord } from '../../server/src/part-cache';
 import {
   type AdRecord, type AiScriptRecord, DATA_VERSION, isValidBvid,
   MAX_BATCH_BVIDS, MAX_BODY_SIZE, validateAiScriptBody, validateSaveBody,
 } from '../../server/src/validate';
+import {
+  evaluateDualChannelReview,
+  fetchVerifiedBilibiliComment,
+  isLlmReviewConfigured,
+  parseCommentReport,
+  reviewCommentWithFetch,
+  sha256Hex,
+  type CommentReviewStore,
+} from '../../server/src/comment-review-core';
 
 export interface Env {
   VIDEO_AD_GUARD_KV: KVNamespace;
+  MINIMAX_BASE_URL?: string;
+  MINIMAX_API_KEY?: string;
+  MINIMAX_MODEL?: string;
+  COMMENT_REVIEW_EFFORT?: string;
+  BILIBILI_REVIEW_COOKIE?: string;
 }
 
 const AI_SCRIPT_KV_PREFIX = 'ai:';
+const AI_COMMENT_SHARED_PREFIX = 'comment-ai-reviewed:';
+const AI_COMMENT_VERDICT_PREFIX = 'comment-ai-verdict:';
+const AI_COMMENT_REPORTERS_PREFIX = 'comment-ai-reporters:';
+const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Client-Version',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Client-Version, X-VAG-Client, X-VAG-Install, X-VAG-Time, X-VAG-Nonce, X-VAG-Signature',
 };
 
 export function jsonResponse(data: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
@@ -27,10 +46,140 @@ export function errorResponse(message: string, status = 400): Response {
   return jsonResponse({ success: false, error: message }, status);
 }
 
+/** 基于 Cloudflare KV 构造评论复核存储适配器。 */
+export function createKvCommentStore(kv: KVNamespace): CommentReviewStore {
+  return {
+    async isShared(uid: string): Promise<boolean> {
+      return (await kv.get(AI_COMMENT_SHARED_PREFIX + uid)) !== null;
+    },
+    async publishUid(uid: string, source: string): Promise<void> {
+      await kv.put(AI_COMMENT_SHARED_PREFIX + uid, source);
+    },
+    async recordReporter(uid: string, reporterId: string, threshold: number): Promise<{ reporters: number; published: boolean }> {
+      const key = AI_COMMENT_REPORTERS_PREFIX + uid;
+      const raw = await kv.get(key);
+      let list: string[] = [];
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) list = parsed.filter((item): item is string => typeof item === 'string');
+        } catch {
+          list = [];
+        }
+      }
+      if (!list.includes(reporterId)) {
+        list.push(reporterId);
+        await kv.put(key, JSON.stringify(list));
+      }
+      const published = list.length >= threshold;
+      if (published && (await kv.get(AI_COMMENT_SHARED_PREFIX + uid)) === null) {
+        await kv.put(AI_COMMENT_SHARED_PREFIX + uid, 'quorum');
+      }
+      return { reporters: list.length, published };
+    },
+    async readVerdict(key: string): Promise<boolean | undefined> {
+      const value = await kv.get(AI_COMMENT_VERDICT_PREFIX + key);
+      return value === null ? undefined : value === '1';
+    },
+    async saveVerdict(key: string, uid: string, approved: boolean): Promise<void> {
+      await kv.put(AI_COMMENT_VERDICT_PREFIX + key, approved ? '1' : '0');
+      if (approved) await kv.put(AI_COMMENT_SHARED_PREFIX + uid, '1');
+    },
+  };
+}
+
+/** 分页枚举 KV 中所有已发布的共享 AI 评论作者 UID。 */
+export async function listKvSharedAiCommentUids(kv: KVNamespace): Promise<string[]> {
+  const uids: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await kv.list({ prefix: AI_COMMENT_SHARED_PREFIX, cursor });
+    for (const item of page.keys) {
+      uids.push(item.name.slice(AI_COMMENT_SHARED_PREFIX.length));
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return uids;
+}
+
+/** 提取独立举报人标识：优先使用扩展安装 UUID，缺失时回退为请求 IP 哈希。 */
+async function resolveReporterId(request: Request): Promise<string> {
+  const installId = request.headers.get('X-VAG-Install')?.trim();
+  if (installId && UUID_PATTERN.test(installId)) return installId;
+  const ip = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For')?.split(',')[0]?.trim() || 'unknown';
+  return `ip:${await sha256Hex(ip)}`;
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
     const url = new URL(request.url);
+
+    // GET / 健康检查（与 server/ 保持响应格式一致）
+    if (request.method === 'GET' && url.pathname === '/') {
+      return jsonResponse({ success: true, data: { service: 'videoadguard-cache-server', version: DATA_VERSION } });
+    }
+
+    // 兼容扩展签名注册与会话探活
+    if (request.method === 'POST' && url.pathname === '/auth/register') {
+      return jsonResponse({ success: true });
+    }
+    if (request.method === 'GET' && url.pathname === '/api/session') {
+      return jsonResponse({ success: true });
+    }
+
+    // GET /api/ai-comment-blocklist
+    if (request.method === 'GET' && url.pathname === '/api/ai-comment-blocklist') {
+      const uids = await listKvSharedAiCommentUids(env.VIDEO_AD_GUARD_KV);
+      return jsonResponse({ success: true, data: { uids } });
+    }
+
+    // POST /api/ai-comment-blocklist（与 server/ 一致的双通道复核策略）
+    if (request.method === 'POST' && url.pathname === '/api/ai-comment-blocklist') {
+      let body: Record<string, unknown>;
+      try {
+        body = await request.json() as Record<string, unknown>;
+      } catch {
+        return errorResponse('请求体必须是 JSON', 400);
+      }
+      const report = parseCommentReport(body);
+      if (!report) return errorResponse('需要有效的视频编号、评论编号、作者 UID 和评论原文', 400);
+
+      const reporterId = await resolveReporterId(request);
+      const digest = await sha256Hex(report.text);
+      const verdictKey = `${report.aid}:${report.replyId}:${report.uid}:${digest}`;
+      const modelConfig = {
+        baseUrl: env.MINIMAX_BASE_URL,
+        apiKey: env.MINIMAX_API_KEY,
+        model: env.MINIMAX_MODEL,
+        effort: env.COMMENT_REVIEW_EFFORT,
+      };
+      const llmEnabled = isLlmReviewConfigured(modelConfig);
+
+      try {
+        const result = await evaluateDualChannelReview({
+          store: createKvCommentStore(env.VIDEO_AD_GUARD_KV),
+          report,
+          reporterId,
+          verdictKey,
+          verifyComment: (item) => fetchVerifiedBilibiliComment(item, env.BILIBILI_REVIEW_COOKIE),
+          reviewWithLlm: llmEnabled ? (comment) => reviewCommentWithFetch(comment, modelConfig) : undefined,
+        });
+        if (result.status === 'unverified') return errorResponse('B 站未返回匹配的作者和评论原文', 422);
+        return jsonResponse({
+          success: true,
+          data: {
+            shared: result.shared,
+            reason: result.reason,
+            reporters: result.reporters,
+            threshold: result.threshold,
+          },
+        });
+      } catch (error) {
+        console.warn('评论复核失败', error instanceof Error ? error.message : '未知错误');
+        return errorResponse('评论复核暂不可用', 502);
+      }
+    }
 
     // GET /api/cache/:bvid
     const cacheMatch = url.pathname.match(/^\/api\/cache\/(?<bvid>.+)$/);

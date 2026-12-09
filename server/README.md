@@ -5,7 +5,7 @@
 ## 核心能力
 
 - **广告与 AI 文案共享缓存**：按分 P 存储广告区间、AI 感评分与人工文案标注，支持首页视频卡片 30 条合批查询，全部读写直接落在本地 LMDB。
-- **AI 评论核验与复核（可选）**：收到举报后独立向 B 站核对作者 UID、昵称、账号 LV 等级与评论原文，交由配置的复核模型判定后发布共享黑名单。未配置复核模型密钥时，广告与 AI 文案缓存仍完全正常使用。
+- **AI 评论核验与双通道复核**：收到举报后独立向 B 站核对作者 UID、昵称、账号 LV 等级与评论原文。未配置 LLM 密钥时，自动回退为「2 名独立用户标记同一作者」即发布共享黑名单；配置 LLM 密钥后启用「LLM 复核 + 2 名独立用户标记」双通道，任一通道满足即发布。
 - **安装签名鉴权与多维限流**：扩展本地生成不可导出的 ECDSA P-256 密钥对并自动向 `/auth/register` 注册公钥，所有 `/api/*` 请求携带时间戳、一次性随机数与请求体 SHA-256 摘要签名，并按 IP、安装 ID、接口与全局总量限流。
 
 ---
@@ -17,15 +17,15 @@
 ### 1. 获取后端代码并配置环境变量
 
 ```bash
-git clone https://github.com/ZeroTang05/VideoAIGuard-backend.git
-cd VideoAIGuard-backend/server
+git clone https://github.com/ZeroTang05/VideoAIGuard-server.git
+cd VideoAIGuard-server/server
 cp .env.example .env
 ```
 
 编辑 `.env` 按需修改：
 - **自定义端口**：修改 `HOST_PORT`（默认 `8787`），例如改为 `HOST_PORT=9876`。
 - **反代信任地址**：默认 `CACHE_TRUST_PROXY=loopback, uniquelocal`，同时覆盖宿主机直连反代和 Docker 容器网桥/内网反代，确保识别 `X-Forwarded-Proto: https` 与客户端真实 IP；也可按需设为精确跳数（如 `1`）或具体反代网段（如 `172.16.0.0/12`）。
-- **AI 评论服务端复核（可选）**：填写 `MINIMAX_BASE_URL`、`MINIMAX_API_KEY`、`MINIMAX_MODEL`（不填则仅关闭评论共享复核，广告与文案缓存不受影响）。
+- **AI 评论服务端复核（可选）**：留空时自动以「2 名独立用户标记同一作者」模式发布共享名单；填写 `MINIMAX_BASE_URL`、`MINIMAX_API_KEY`、`MINIMAX_MODEL` 后开启「LLM 复核 + 双用户标记」双通道。
 
 ### 2. 启动并检查健康状态
 
@@ -44,7 +44,7 @@ curl http://127.0.0.1:8787/
 需要 Node.js 22 或 24。
 
 ```bash
-cd VideoAIGuard-backend/server
+cd VideoAIGuard-server/server
 npm ci
 npm run build
 ```

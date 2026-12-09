@@ -8,7 +8,7 @@ import http from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { app, initDb, parseTrustProxy } from './index';
 import { RATE_LIMITS } from './rateLimit';
-import { closeDb, kvPut, saveCommentVerdict } from './db';
+import { closeDb, kvPut, recordCommentReporter, saveCommentVerdict } from './db';
 import { importLegacySharedAuthors } from './migrate-comment-blocklist';
 
 // 测试执行远快于真实用户，放开限流避免测试互相撞 429
@@ -139,6 +139,12 @@ describe('自建缓存服务 API', () => {
     expect(importLegacySharedAuthors(initDb())).toBe(1);
     expect((await request(appWithDb).post(path).send({ uid })).status).toBe(400);
     expect((await request(appWithDb).get(path)).body.data.uids).toEqual([uid, '456']);
+
+    const quorumUid = '9988776655';
+    expect(recordCommentReporter(quorumUid, 'install-1', 2)).toEqual({ reporters: 1, published: false });
+    expect(recordCommentReporter(quorumUid, 'install-1', 2)).toEqual({ reporters: 1, published: false });
+    expect(recordCommentReporter(quorumUid, 'install-2', 2)).toEqual({ reporters: 2, published: true });
+    expect((await request(appWithDb).get(path)).body.data.uids).toContain(quorumUid);
   });
 
   it('拒绝无签名、网页跨域、过期签名和已篡改的请求', async () => {

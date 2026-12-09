@@ -9,6 +9,7 @@ const DB_PATH = process.env.DB_PATH || join(process.cwd(), 'data', 'cache.lmdb')
 export const AI_SCRIPT_KV_PREFIX = 'ai:';
 const AI_COMMENT_SHARED_PREFIX = 'comment-ai-reviewed:';
 const AI_COMMENT_VERDICT_PREFIX = 'comment-ai-verdict:';
+const AI_COMMENT_REPORTERS_PREFIX = 'comment-ai-reporters:';
 const API_NONCE_PREFIX = 'api-nonce:';
 
 let db: RootDatabase<string, string> | undefined;
@@ -62,6 +63,49 @@ export function consumeApiNonce(id: string, timestamp: number, nonce: string, no
     }
     store.putSync(key, '1');
     return true;
+  });
+}
+
+/** 判断作者是否已进入共享 AI 评论名单。 */
+export function isSharedAiCommentUid(uid: string): boolean {
+  return kvGet(AI_COMMENT_SHARED_PREFIX + uid) !== null;
+}
+
+/** 直接将作者发布到共享 AI 评论名单。 */
+export function publishSharedAiCommentUid(uid: string, source = '1'): void {
+  kvPut(AI_COMMENT_SHARED_PREFIX + uid, source);
+}
+
+/**
+ * 原子记录独立举报人；同一作者累计达到 threshold 名不同用户举报时自动发布至共享名单。
+ */
+export function recordCommentReporter(
+  uid: string,
+  reporterId: string,
+  threshold = 2,
+): { reporters: number; published: boolean } {
+  const store = getDb();
+  return store.transactionSync(() => {
+    const key = AI_COMMENT_REPORTERS_PREFIX + uid;
+    const raw = store.get(key);
+    let list: string[] = [];
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) list = parsed.filter((item): item is string => typeof item === 'string');
+      } catch {
+        list = [];
+      }
+    }
+    if (!list.includes(reporterId)) {
+      list.push(reporterId);
+      store.putSync(key, JSON.stringify(list));
+    }
+    const published = list.length >= threshold;
+    if (published && store.get(AI_COMMENT_SHARED_PREFIX + uid) === undefined) {
+      store.putSync(AI_COMMENT_SHARED_PREFIX + uid, 'quorum');
+    }
+    return { reporters: list.length, published };
   });
 }
 

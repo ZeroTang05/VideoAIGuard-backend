@@ -17,11 +17,18 @@ function createMemoryKv(): KVNamespace {
 }
 
 describe('Cloudflare Worker 功能同步与评论复核', () => {
-  it('GET / 健康检查与 /api/session 返回标准结构', async () => {
+  it('GET /health 与 / 健康检查及 /api/session 返回标准结构', async () => {
     const env: Env = { VIDEO_AD_GUARD_KV: createMemoryKv() };
-    const health = await worker.fetch(new Request('https://cf.example.com/'), env);
+    const health = await worker.fetch(new Request('https://cf.example.com/health'), env);
     expect(health.status).toBe(200);
     expect(await health.json()).toEqual({
+      success: true,
+      data: { service: 'videoadguard-cache-server', version: 1 },
+    });
+
+    const root = await worker.fetch(new Request('https://cf.example.com/'), env);
+    expect(root.status).toBe(200);
+    expect(await root.json()).toEqual({
       success: true,
       data: { service: 'videoadguard-cache-server', version: 1 },
     });

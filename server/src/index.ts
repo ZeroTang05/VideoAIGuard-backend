@@ -9,7 +9,8 @@
  *   POST /api/ai-script       - 保存/更新 AI 感评分
  *   POST /api/ai-script-label - 保存/覆盖人工文案标注
  *   POST /api/batch           - 批量查询（首页卡片标注）
- *   GET  /                    - 健康检查（部署探活用）
+ *   GET  /health             - 健康检查（部署探活与客户端测试用）
+ *   GET  /                   - 兼容旧探活路径
  */
 
 import express from 'express';
@@ -61,8 +62,8 @@ function errorResponse(res: express.Response, message: string, status = 400): vo
   res.status(status).json({ success: false, error: message });
 }
 
-// 健康检查
-app.get('/', (_req, res) => {
+// 健康检查（/health 为标准探活路径，保留 / 兼容）
+app.get(['/', '/health'], (_req, res) => {
   res.json({ success: true, data: { service: 'videoadguard-cache-server', version: DATA_VERSION } });
 });
 

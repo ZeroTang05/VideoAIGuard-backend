@@ -31,7 +31,7 @@ cp .env.example .env
 
 ```bash
 docker compose up -d
-curl http://127.0.0.1:8787/
+curl http://127.0.0.1:8787/health
 # 正常返回：{"success":true,"data":{"service":"videoadguard-cache-server","version":1}}
 ```
 
@@ -112,7 +112,7 @@ location ^~ / {
 
 | 方法 | 路径 | 说明 |
 | :--- | :--- | :--- |
-| `GET` | `/` | 公开健康检查，返回 `{ success: true, data: { service, version } }` |
+| `GET` | `/health` | 公开健康检查（探活用），返回 `{ success: true, data: { service, version } }` |
 | `POST` | `/auth/register` | 自动登记扩展安装 P-256 公钥（需提供私钥签名证明） |
 | `GET` | `/api/session` | 检查当前安装签名身份 |
 | `GET` / `POST` | `/api/cache/:bvid`、`/api/cache/part` | 查询、保存按分 P 的广告检测缓存 |

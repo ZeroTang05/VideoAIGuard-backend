@@ -6,7 +6,7 @@
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| `GET` | `/` | 健康检查，返回 `{ success: true, data: { service, version } }` |
+| `GET` | `/health` | 健康检查（探活用），返回 `{ success: true, data: { service, version } }` |
 | `POST` | `/auth/register` | 兼容扩展安装注册探活 |
 | `GET` | `/api/session` | 会话检查 |
 | `GET` | `/api/cache/:bvid` | 查询缓存（支持 `?parts=1`） |

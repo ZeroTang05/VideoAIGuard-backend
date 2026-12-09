@@ -115,8 +115,8 @@ export default {
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_HEADERS });
     const url = new URL(request.url);
 
-    // GET / 健康检查（与 server/ 保持响应格式一致）
-    if (request.method === 'GET' && url.pathname === '/') {
+    // GET /health（及 / 兼容）健康检查，与 server/ 保持完全一致
+    if (request.method === 'GET' && (url.pathname === '/health' || url.pathname === '/')) {
       return jsonResponse({ success: true, data: { service: 'videoadguard-cache-server', version: DATA_VERSION } });
     }
 
